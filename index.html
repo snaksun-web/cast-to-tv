@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cast to TV</title>
+<meta name="description" content="Paste a video link in Chrome on Android and play it on a Chromecast or Android TV, with play, pause, seek and the current time.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f1ea,#14161a);--card:light-dark(#fff,#1e2127);--ink:light-dark(#17191d,#eef0f3);--mute:light-dark(#5d636c,#a3a9b3);--line:light-dark(#dcd8cf,#30343c);--acc:#e8532f;--ok:#1f8a5b;--bad:#c2362b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif}
+header{background:#17191d;color:#fff;padding:28px 18px 64px}
+header div,main{max-width:560px;margin:0 auto}
+h1{font-size:36px;line-height:1.05;margin:0 0 6px;font-weight:800}
+header p{margin:0;color:#c9ced6}
+main{padding:0 16px 40px;margin-top:-44px}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:16px}
+h2{font-size:18px;margin:0 0 12px}
+label{display:block;font-weight:600;margin:12px 0 4px}
+input,select{width:100%;font:inherit;font-size:16px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+button{font:inherit;font-weight:600;min-height:44px;padding:10px 18px;border-radius:10px;border:0;background:var(--acc);color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.castbtn{display:flex;align-items:center;gap:12px}
+google-cast-launcher{display:inline-block;width:44px;height:44px;cursor:pointer;--connected-color:var(--acc);--disconnected-color:var(--ink)}
+#status{padding:10px 12px;border-radius:10px;background:var(--bg);margin-top:12px}
+#status.ok{color:var(--ok)}#status.bad{color:var(--bad)}
+.time{font-size:32px;font-weight:800;font-variant-numeric:tabular-nums;margin:4px 0}
+input[type=range]{padding:0;accent-color:var(--acc)}
+#now{color:var(--mute);overflow-wrap:anywhere}
+ul{list-style:none;padding:0;margin:0}
+li button{width:100%;text-align:start;background:transparent;color:var(--ink);border-bottom:1px solid var(--line);border-radius:0;font-weight:400;overflow-wrap:anywhere}
+small{color:var(--mute)}
+</style>
+</head>
+<body>
+<header><div>
+  <h1>Cast to TV</h1>
+  <p>Paste a video link and play it on your TV.</p>
+</div></header>
+<main>
+  <section>
+    <h2>1. Connect to the TV</h2>
+    <div class="castbtn">
+      <google-cast-launcher id="launcher"></google-cast-launcher>
+      <span id="conn">Looking for Cast…</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. Video</h2>
+    <form id="form">
+      <label for="url">Video link</label>
+      <input id="url" type="url" inputmode="url" placeholder="https://…/video.mp4 or .m3u8" required>
+      <label for="title">Title on the TV (optional)</label>
+      <input id="title" type="text" placeholder="My video">
+      <label for="type">Format</label>
+      <select id="type">
+        <option value="auto">Detect from the link</option>
+        <option value="video/mp4">MP4</option>
+        <option value="video/webm">WebM</option>
+        <option value="application/x-mpegURL">HLS (.m3u8)</option>
+        <option value="application/dash+xml">DASH (.mpd)</option>
+      </select>
+      <label for="start">Start at (minutes, optional)</label>
+      <input id="start" type="number" min="0" step="0.5" inputmode="decimal" placeholder="0">
+      <div class="row" style="margin-top:16px">
+        <button id="play" type="submit" disabled>Play on TV</button>
+      </div>
+    </form>
+    <div id="status">Connect to the TV first.</div>
+  </section>
+
+  <section id="ctl" hidden>
+    <h2>Now playing</h2>
+    <div id="now"></div>
+    <div class="time" id="time">0:00 / 0:00</div>
+    <input id="seek" type="range" min="0" max="0" step="1" value="0" aria-label="Position">
+    <div class="row" style="margin-top:12px">
+      <button class="ghost" id="back" type="button">−30 s</button>
+      <button id="pause" type="button">Pause</button>
+      <button class="ghost" id="fwd" type="button">+30 s</button>
+      <button class="ghost" id="stop" type="button">Stop</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Recent links</h2>
+    <ul id="recent"><li><small>None yet.</small></li></ul>
+  </section>
+
+  <small>Works in Chrome on Android or a computer. The TV fetches the video itself, so the link must open without signing in, and DRM-protected videos won't play.</small>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const say = (msg, cls = '') => { $('status').textContent = msg; $('status').className = cls; };
+const fmt = s => {
+  s = Math.max(0, Math.floor(s || 0));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
+};
+
+// Recent links, kept in this browser only
+const KEY = 'castRecent';
+const loadRecent = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } };
+const saveRecent = (url, title) => {
+  const list = [{ url, title }, ...loadRecent().filter(r => r.url !== url)].slice(0, 8);
+  try { localStorage.setItem(KEY, JSON.stringify(list)); } catch {}
+  drawRecent();
+};
+function drawRecent() {
+  const list = loadRecent(), ul = $('recent');
+  ul.textContent = '';
+  if (!list.length) { ul.innerHTML = '<li><small>None yet.</small></li>'; return; }
+  for (const r of list) {
+    const li = document.createElement('li'), b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = r.title || r.url;
+    b.onclick = () => { $('url').value = r.url; $('title').value = r.title || ''; };
+    li.append(b); ul.append(li);
+  }
+}
+drawRecent();
+
+function guessType(url) {
+  const p = url.split(/[?#]/)[0].toLowerCase();
+  if (p.endsWith('.m3u8')) return 'application/x-mpegURL';
+  if (p.endsWith('.mpd')) return 'application/dash+xml';
+  if (p.endsWith('.webm')) return 'video/webm';
+  return 'video/mp4';
+}
+
+// Why the TV stopped: turn receiver errors into plain words
+function explain(e) {
+  const code = (e && (e.code || e.reason || e)) + '';
+  if (/LOAD_FAILED|load_failed/i.test(code))
+    return 'The TV could not load this video. The link may need a sign-in or cookie, may expire, may be blocked for other devices (CORS), or may be DRM-protected.';
+  if (/cancel/i.test(code)) return 'Cancelled.';
+  if (/timeout/i.test(code)) return 'The TV did not answer in time. Check that it is on and on the same Wi-Fi.';
+  return 'Casting failed: ' + code;
+}
+
+let ctx, player, ctrl;
+setTimeout(() => { if (!ctx) window.__onGCastApiAvailable(false); }, 10000);
+
+window.__onGCastApiAvailable = ok => {
+  if (!ok || !window.cast || !cast.framework) {
+    $('conn').textContent = location.protocol !== 'https:' && location.hostname !== 'localhost'
+      ? 'Cast only works when this page is opened from an https:// address. Opened as a file (' + location.protocol + '), Chrome blocks it. Put the page on a website such as GitHub Pages.'
+      : 'Cast is not available in this browser. Use Chrome on Android or a computer.';
+    $('launcher').hidden = true;
+    return;
+  }
+  ctx = cast.framework.CastContext.getInstance();
+  ctx.setOptions({
+    receiverApplicationId: chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
+    autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED
+  });
+  player = new cast.framework.RemotePlayer();
+  ctrl = new cast.framework.RemotePlayerController(player);
+  const E = cast.framework.RemotePlayerEventType;
+
+  const onConn = () => {
+    const s = ctx.getCurrentSession();
+    const name = s && s.getCastDevice().friendlyName;
+    $('conn').textContent = player.isConnected ? `Connected to ${name || 'TV'}` : 'Tap the Cast icon and pick your TV.';
+    $('play').disabled = !player.isConnected;
+    if (player.isConnected) say('Ready. Paste a link and tap Play on TV.');
+    else { $('ctl').hidden = true; say('Connect to the TV first.'); }
+  };
+  ctrl.addEventListener(E.IS_CONNECTED_CHANGED, onConn);
+  onConn();
+
+  const drawTime = () => {
+    $('time').textContent = `${fmt(player.currentTime)} / ${fmt(player.duration)}`;
+    if (!seeking) { $('seek').max = Math.floor(player.duration || 0); $('seek').value = Math.floor(player.currentTime || 0); }
+  };
+  ctrl.addEventListener(E.CURRENT_TIME_CHANGED, drawTime);
+  ctrl.addEventListener(E.DURATION_CHANGED, drawTime);
+  ctrl.addEventListener(E.IS_PAUSED_CHANGED, () => { $('pause').textContent = player.isPaused ? 'Play' : 'Pause'; });
+  ctrl.addEventListener(E.PLAYER_STATE_CHANGED, () => {
+    const st = player.playerState;
+    if (st === 'BUFFERING') say('Loading on the TV…');
+    else if (st === 'PLAYING') say('Playing on the TV.', 'ok');
+    else if (st === 'IDLE') {
+      const ms = ctx.getCurrentSession()?.getMediaSession();
+      if (ms && ms.idleReason === 'ERROR') say('The TV stopped with an error. ' + explain('LOAD_FAILED'), 'bad');
+      else if (ms && ms.idleReason === 'FINISHED') say('Finished.');
+    }
+  });
+
+  let seeking = false;
+  $('seek').addEventListener('input', () => { seeking = true; $('time').textContent = `${fmt($('seek').value)} / ${fmt(player.duration)}`; });
+  $('seek').addEventListener('change', () => { player.currentTime = +$('seek').value; ctrl.seek(); seeking = false; });
+  const jump = d => { player.currentTime = Math.max(0, Math.min(player.duration || 1e9, player.currentTime + d)); ctrl.seek(); };
+  $('back').onclick = () => jump(-30);
+  $('fwd').onclick = () => jump(30);
+  $('pause').onclick = () => ctrl.playOrPause();
+  $('stop').onclick = () => { ctrl.stop(); $('ctl').hidden = true; say('Stopped.'); };
+};
+
+$('form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const s = ctx && ctx.getCurrentSession();
+  if (!s) { say('Connect to the TV first.', 'bad'); return; }
+  const url = $('url').value.trim(), title = $('title').value.trim();
+  const type = $('type').value === 'auto' ? guessType(url) : $('type').value;
+
+  const info = new chrome.cast.media.MediaInfo(url, type);
+  info.streamType = chrome.cast.media.StreamType.BUFFERED;
+  if (type === 'application/x-mpegURL') {
+    // Most HLS streams use TS segments; the receiver assumes otherwise without this
+    info.hlsSegmentFormat = chrome.cast.media.HlsSegmentFormat.TS;
+    info.hlsVideoSegmentFormat = chrome.cast.media.HlsVideoSegmentFormat.MPEG2_TS;
+  }
+  info.metadata = new chrome.cast.media.GenericMediaMetadata();
+  info.metadata.title = title || 'Video';
+
+  const req = new chrome.cast.media.LoadRequest(info);
+  req.autoplay = true;
+  req.currentTime = (parseFloat($('start').value) || 0) * 60;
+
+  say('Sending to the TV…');
+  $('play').disabled = true;
+  try {
+    await s.loadMedia(req);
+    $('now').textContent = title || url;
+    $('ctl').hidden = false;
+    saveRecent(url, title);
+  } catch (e) {
+    say(explain(e), 'bad');
+  } finally {
+    $('play').disabled = false;
+  }
+});
+}
+</script>
+<script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
+</body>
+</html>
